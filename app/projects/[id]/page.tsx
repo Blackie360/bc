@@ -28,6 +28,7 @@ import { parseKickoffLinkNotes } from "@/lib/pboq-kickoff-links";
 import {
   SURVEY_COST_DEVIATION_THRESHOLD_PERCENT,
   canEditProject,
+  certificateApprovedBy,
   getProject,
   hasPboqDocumentAttachment,
   isAccountManagerBcPreparationStage,
@@ -212,7 +213,7 @@ export default async function ProjectDetailPage({
                 Certificate generated, uploaded to the Salesforce Opportunity, and distributed to the approval handoff teams.
               </p>
             </CardHeader>
-            <CardContent className="grid gap-3 p-4 md:grid-cols-3">
+            <CardContent className="grid gap-3 p-4 md:grid-cols-2 xl:grid-cols-4">
               <div className="rounded-md border border-[color:var(--color-border)] bg-white p-3">
                 <p className="text-xs font-medium uppercase tracking-wide text-[color:var(--color-muted)]">
                   Certificate
@@ -244,6 +245,14 @@ export default async function ProjectDetailPage({
                     </Link>
                   </Button>
                 </div>
+              </div>
+              <div className="rounded-md border border-[color:var(--color-border)] bg-white p-3">
+                <p className="text-xs font-medium uppercase tracking-wide text-[color:var(--color-muted)]">
+                  Approved by
+                </p>
+                <p className="mt-2 font-medium text-[color:var(--color-primary)]">
+                  {certificateApprovedBy(project)}
+                </p>
               </div>
               <div className="rounded-md border border-[color:var(--color-border)] bg-white p-3">
                 <p className="text-xs font-medium uppercase tracking-wide text-[color:var(--color-muted)]">

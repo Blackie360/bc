@@ -27,7 +27,11 @@ export async function localDecideFinanceWorkflow(id: string, input: FinanceDecis
       };
       updatedProject =
         input.decision === "approve"
-          ? issueBcApprovalCertificate(decidedProject, financeDecision.createdAt)
+          ? issueBcApprovalCertificate(
+              decidedProject,
+              financeDecision.createdAt,
+              input.approvedBy?.trim() || "Finance / CFO",
+            )
           : decidedProject;
 
       return updatedProject;

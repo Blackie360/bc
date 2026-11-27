@@ -15,6 +15,7 @@ export type FinanceDecision =
 export type FinanceDecisionInput = {
   decision: FinanceDecision;
   notes: string;
+  approvedBy?: string;
 };
 
 export type SalesOperationsDiscrepancyInput = {

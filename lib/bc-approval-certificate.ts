@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { deflateSync, inflateSync } from "node:zlib";
 import type { ProjectRecord } from "@/lib/project-record-types";
+import { certificateApprovedBy } from "@/lib/projects/helpers";
 import { normalizeLinkOnnetOffnet, normalizeProjectServiceType } from "@/lib/projects-types";
 
 type PdfObject = string | Buffer;
@@ -597,6 +598,7 @@ export function renderBcApprovalCertificatePdf(project: ProjectRecord) {
   summaryHero();
   sectionTitle("Project Details");
   twoColumnFields([
+    ["Approved by", certificateApprovedBy(project)],
     ["Salesforce Opportunity", issuedCertificate.salesforceOpportunityId],
     ["Business Case Type", project.type],
     ["Account Manager", project.accountManagerName],

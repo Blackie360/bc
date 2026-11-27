@@ -29,6 +29,23 @@ export function projectDecisionStatus(project: Pick<ProjectRecord, "decision">) 
   return project.decision === "PENDING" ? "Pending" : "Done";
 }
 
+export const ordinaryBcThresholdApprovalLabel = "Ordinary BC thresholds";
+
+export function certificateApprovedBy(
+  project: Pick<ProjectRecord, "certificate" | "financeDecisions">,
+) {
+  const stored = project.certificate?.approvedBy?.trim();
+  if (stored) {
+    return stored;
+  }
+
+  const financeApproved = (project.financeDecisions ?? []).some(
+    (item) => item.decision === "approve",
+  );
+
+  return financeApproved ? "Finance / CFO" : ordinaryBcThresholdApprovalLabel;
+}
+
 export function hasPboqDocumentAttachment(project: ProjectRecord) {
   return project.documents.some(
     (document) => document.type === "PBOQ" || document.type === "ACTUAL_SURVEY_QUOTE",

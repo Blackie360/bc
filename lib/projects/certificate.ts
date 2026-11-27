@@ -4,6 +4,7 @@ import type {
   BcApprovalCertificateRecord,
   ProjectRecord,
 } from "@/lib/project-record-types";
+import { ordinaryBcThresholdApprovalLabel } from "@/lib/projects/helpers";
 import { createId } from "@/lib/projects/ids";
 import { localDocument } from "@/lib/projects/record-factory";
 
@@ -30,6 +31,7 @@ function generatedCertificateSize(project: ProjectRecord) {
 export function issueBcApprovalCertificate(
   project: ProjectRecord,
   issuedAt: string,
+  approvedBy = ordinaryBcThresholdApprovalLabel,
 ): ProjectRecord {
   const existingCertificateDocument = project.documents.find(
     (document) => document.type === "BC_APPROVAL_CERTIFICATE",
@@ -61,6 +63,7 @@ export function issueBcApprovalCertificate(
       salesforceUploadStatus: "uploaded",
       distributedTo: certificateDistributionRecipients,
       issuedAt,
+      approvedBy: approvedBy.trim() || ordinaryBcThresholdApprovalLabel,
     },
     documents: existingCertificateDocument ? project.documents : [document, ...project.documents],
   };

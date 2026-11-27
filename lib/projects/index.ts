@@ -71,6 +71,7 @@ export {
   isAccountManagerBcPreparationStage,
   isFibreReadyOpportunity,
   planningRoleForProject,
+  certificateApprovedBy,
   projectBelongsToRole,
   projectDecisionStatus,
 } from "@/lib/projects/helpers";

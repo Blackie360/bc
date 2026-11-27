@@ -207,7 +207,10 @@ export async function updateProjectAction(id: string, formData: FormData) {
 }
 
 export async function decideFinanceWorkflowAction(id: string, formData: FormData) {
-  const project = await decideFinanceWorkflow(id, parseFinanceDecisionForm(formData));
+  const project = await decideFinanceWorkflow(id, {
+    ...parseFinanceDecisionForm(formData),
+    approvedBy: await getCurrentUserDisplayName(),
+  });
 
   revalidatePath(`/projects/${project.id}`);
   revalidateProjectViews();

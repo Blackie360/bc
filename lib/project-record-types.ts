@@ -76,6 +76,7 @@ export type BcApprovalCertificateRecord = {
   salesforceUploadStatus: "uploaded";
   distributedTo: CertificateDistributionRecipient[];
   issuedAt: string;
+  approvedBy?: string;
 };
 
 export type PboqRequestRecord = {
