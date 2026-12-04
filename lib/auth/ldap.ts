@@ -1,7 +1,7 @@
 import "server-only";
  
 import { Client, type Entry, type SearchOptions } from "ldapts";
-import { getAssignedRoleForEmail } from "@/lib/role-assignments";
+import { getAssignedRoleForEmails } from "@/lib/role-assignments";
 import { roleSlug, roles, type Role } from "@/lib/workflow";
  
 export type LdapAuthenticatedUser = {
@@ -17,8 +17,7 @@ export type LdapDirectoryUser = {
   email: string;
 };
  
-const DEFAULT_USER_FILTER =
-  "(&(objectClass=user)(|(sAMAccountName={{username}})(userPrincipalName={{username}})(mail={{username}})))";
+const LOGIN_SEARCH_LIMIT = 5;
 const DEFAULT_DIRECTORY_USER_FILTER =
   "(&(|(objectClass=user)(objectClass=person))(|(mail=*)(userPrincipalName=*)(proxyAddresses=SMTP:*)))";
 const DEFAULT_ROLE: Role = "Account Manager";
@@ -65,10 +64,27 @@ function ldapFilterEscape(value: string) {
 }
  
 function userFilter(username: string) {
-  return (process.env.LDAP_USER_FILTER?.trim() || DEFAULT_USER_FILTER).replaceAll(
-    "{{username}}",
-    ldapFilterEscape(username),
-  );
+  const configured = process.env.LDAP_USER_FILTER?.trim();
+  if (configured) {
+    return configured.replaceAll("{{username}}", ldapFilterEscape(username));
+  }
+
+  const escapedUsername = ldapFilterEscape(username);
+  const clauses = [
+    `(sAMAccountName=${escapedUsername})`,
+    `(userPrincipalName=${escapedUsername})`,
+    `(mail=${escapedUsername})`,
+  ];
+  const localPart = username.split("@")[0]?.trim();
+
+  if (username.includes("@")) {
+    clauses.push(`(proxyAddresses=smtp:${escapedUsername})`);
+    if (localPart && localPart.length >= 2 && localPart !== username) {
+      clauses.push(`(sAMAccountName=${ldapFilterEscape(localPart)})`);
+    }
+  }
+
+  return `(&(objectClass=user)(|${clauses.join("")}))`;
 }
  
 function stringValues(entry: Entry, attribute: string) {
@@ -92,14 +108,138 @@ function firstString(entry: Entry, ...attributes: string[]) {
   return undefined;
 }
  
-function emailFromProxyAddresses(entry: Entry) {
-  return stringValues(entry, "proxyAddresses")
-    .map((value) => value.match(/^SMTP:(.+)$/i)?.[1]?.trim().toLowerCase())
-    .find((value): value is string => Boolean(value));
+function uniqueEmails(values: Array<string | undefined>) {
+  const emails: string[] = [];
+  const seen = new Set<string>();
+
+  for (const value of values) {
+    const email = value?.trim().toLowerCase();
+    if (!email?.includes("@") || seen.has(email)) {
+      continue;
+    }
+
+    seen.add(email);
+    emails.push(email);
+  }
+
+  return emails;
 }
- 
+
+function proxyEmails(entry: Entry) {
+  const parsed = stringValues(entry, "proxyAddresses")
+    .map((value) => {
+      const match = value.match(/^(smtp):(.+)$/i);
+      if (!match?.[1] || !match[2]) {
+        return null;
+      }
+
+      return {
+        primary: match[1] === "SMTP",
+        email: match[2],
+      };
+    })
+    .filter((value): value is { primary: boolean; email: string } => value !== null);
+
+  return [
+    ...parsed.filter((item) => item.primary).map((item) => item.email),
+    ...parsed.filter((item) => !item.primary).map((item) => item.email),
+  ];
+}
+
+function emailsFromEntry(entry: Entry) {
+  return uniqueEmails([
+    ...stringValues(entry, "mail"),
+    ...stringValues(entry, "userPrincipalName"),
+    ...proxyEmails(entry),
+  ]);
+}
+
+function directoryEmailDomains() {
+  const configured = process.env.LDAP_DIRECTORY_EMAIL_DOMAINS?.split(/[,\s;]+/)
+    .map((domain) => domain.trim().toLowerCase().replace(/^@/, ""))
+    .filter(Boolean);
+
+  return configured && configured.length > 0 ? configured : [DIRECTORY_EMAIL_DOMAIN];
+}
+
 export function isAllowedDirectoryEmail(email: string) {
-  return email.trim().toLowerCase().endsWith(`@${DIRECTORY_EMAIL_DOMAIN}`);
+  const normalized = email.trim().toLowerCase();
+
+  return directoryEmailDomains().some((domain) => normalized.endsWith(`@${domain}`));
+}
+
+function preferredEmail(entry: Entry) {
+  const emails = emailsFromEntry(entry);
+
+  return emails.find((email) => isAllowedDirectoryEmail(email)) ?? emails[0];
+}
+
+function ldapBaseDns() {
+  const primary = requiredEnv("LDAP_PRIMARY_BASE_DN");
+  const secondary = (process.env.LDAP_SECONDARY_BASE_DN ?? "")
+    .split(/[;\n]+/)
+    .map((baseDn) => baseDn.trim())
+    .filter(Boolean)
+    .filter((baseDn) => baseDn.toLowerCase() !== primary.toLowerCase());
+
+  return [primary, ...secondary];
+}
+
+function isSizeLimitError(error: unknown) {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+
+  const name = "name" in error && typeof error.name === "string" ? error.name : "";
+  const code = "code" in error && typeof error.code === "number" ? error.code : undefined;
+
+  return name === "SizeLimitExceededError" || code === 4;
+}
+
+function entriesFromSearchError(error: unknown) {
+  if (!error || typeof error !== "object" || !("searchEntries" in error)) {
+    return [];
+  }
+
+  return Array.isArray(error.searchEntries) ? error.searchEntries as Entry[] : [];
+}
+
+async function searchEntries(client: Client, baseDn: string, options: SearchOptions) {
+  try {
+    const result = await client.search(baseDn, options);
+
+    return result.searchEntries;
+  } catch (error) {
+    const partial = entriesFromSearchError(error);
+    if (partial.length > 0 && isSizeLimitError(error)) {
+      return partial;
+    }
+
+    throw error;
+  }
+}
+
+function loginMatchRank(entry: Entry, username: string) {
+  const typed = username.trim().toLowerCase();
+  const localPart = typed.split("@")[0];
+  const accountName = firstString(entry, "sAMAccountName")?.toLowerCase();
+  const emails = emailsFromEntry(entry);
+
+  if (emails.includes(typed) || accountName === typed) {
+    return 0;
+  }
+
+  if (typed.includes("@") && accountName === localPart) {
+    return 1;
+  }
+
+  return 2;
+}
+
+function bestLoginEntry(entries: Entry[], username: string) {
+  return entries
+    .filter((entry) => entry.dn && loginMatchRank(entry, username) < 2)
+    .sort((left, right) => loginMatchRank(left, username) - loginMatchRank(right, username))[0];
 }
  
 function parseRole(value: string | undefined) {
@@ -150,7 +290,7 @@ function roleFromEntry(entry: Entry) {
 async function findUser(client: Client, username: string) {
   const options: SearchOptions = {
     scope: "sub",
-    sizeLimit: 1,
+    sizeLimit: LOGIN_SEARCH_LIMIT,
     filter: userFilter(username),
     attributes: [
       "dn",
@@ -164,9 +304,27 @@ async function findUser(client: Client, username: string) {
       process.env.LDAP_ROLE_ATTRIBUTE?.trim() || "memberOf",
     ],
   };
-  const result = await client.search(requiredEnv("LDAP_PRIMARY_BASE_DN"), options);
- 
-  return result.searchEntries[0];
+  let sawSuccessfulSearch = false;
+  let lastError: unknown;
+
+  for (const baseDn of ldapBaseDns()) {
+    try {
+      const entries = await searchEntries(client, baseDn, options);
+      sawSuccessfulSearch = true;
+      const entry = bestLoginEntry(entries, username);
+      if (entry?.dn) {
+        return entry;
+      }
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  if (!sawSuccessfulSearch && lastError) {
+    throw lastError;
+  }
+
+  return undefined;
 }
  
 function directoryUserFilter() {
@@ -180,8 +338,7 @@ function directoryUserSearchLimit() {
 }
  
 function directoryUserFromEntry(entry: Entry): LdapDirectoryUser | null {
-  const email = firstString(entry, "mail", "userPrincipalName")?.toLowerCase() ??
-    emailFromProxyAddresses(entry);
+  const email = preferredEmail(entry);
   if (!email || !isAllowedDirectoryEmail(email)) {
     return null;
   }
@@ -235,11 +392,29 @@ async function listDirectoryUsersAgainstHost(host: string) {
         "userPrincipalName",
       ],
     };
-    const result = await client.search(requiredEnv("LDAP_PRIMARY_BASE_DN"), options);
- 
-    return result.searchEntries
-      .map(directoryUserFromEntry)
-      .filter((user): user is LdapDirectoryUser => user !== null);
+    const users: LdapDirectoryUser[] = [];
+    let sawSuccessfulSearch = false;
+    let lastError: unknown;
+
+    for (const baseDn of ldapBaseDns()) {
+      try {
+        const entries = await searchEntries(client, baseDn, options);
+        sawSuccessfulSearch = true;
+        users.push(
+          ...entries
+            .map(directoryUserFromEntry)
+            .filter((user): user is LdapDirectoryUser => user !== null),
+        );
+      } catch (error) {
+        lastError = error;
+      }
+    }
+
+    if (!sawSuccessfulSearch && lastError) {
+      throw lastError;
+    }
+
+    return users;
   } finally {
     await client.unbind().catch(() => undefined);
   }
@@ -301,14 +476,18 @@ async function authenticateAgainstHost(host: string, username: string, password:
  
     await client.bind(entry.dn, password);
  
-    const email = firstString(entry, "mail", "userPrincipalName") ??
-      emailFromProxyAddresses(entry);
- 
+    const emailCandidates = uniqueEmails([
+      username.includes("@") ? username : undefined,
+      ...emailsFromEntry(entry),
+    ]);
+    const assigned = await getAssignedRoleForEmails(emailCandidates);
+    const email = assigned?.email ?? preferredEmail(entry);
+
     return {
       username: firstString(entry, "sAMAccountName", "userPrincipalName") ?? username,
       displayName: firstString(entry, "displayName", "cn") ?? username,
       email,
-      role: await getAssignedRoleForEmail(email) ?? roleFromEntry(entry),
+      role: assigned?.role ?? roleFromEntry(entry),
     };
   } finally {
     await client.unbind().catch(() => undefined);

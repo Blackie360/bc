@@ -97,7 +97,7 @@ export default async function LoginPage({
                     id="username"
                     name="username"
                     autoComplete="username"
-                    placeholder="e.g. angela.nakurro"
+                    placeholder="username or name@liquid.tech"
                     required
                   />
                 </div>

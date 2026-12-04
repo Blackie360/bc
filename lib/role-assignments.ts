@@ -83,15 +83,28 @@ export async function listRoleAssignmentsByRole() {
   ) as Partial<Record<Role, RoleAssignment>>;
 }
 
-export async function getAssignedRoleForEmail(email: string | undefined) {
-  if (!email) {
+export async function getAssignedRoleForEmails(emails: Array<string | undefined>) {
+  const normalizedEmails = new Set(
+    emails
+      .filter((email): email is string => Boolean(email))
+      .map((email) => normalizeEmail(email))
+      .filter((email) => email.includes("@")),
+  );
+
+  if (normalizedEmails.size === 0) {
     return null;
   }
 
-  const normalizedEmail = normalizeEmail(email);
   const assignments = await listRoleAssignments();
+  const assignment = assignments.find((item) => normalizedEmails.has(item.email));
 
-  return assignments.find((assignment) => assignment.email === normalizedEmail)?.role ?? null;
+  return assignment ? { email: assignment.email, role: assignment.role } : null;
+}
+
+export async function getAssignedRoleForEmail(email: string | undefined) {
+  const assignment = await getAssignedRoleForEmails([email]);
+
+  return assignment?.role ?? null;
 }
 
 export async function saveRoleAssignments(
